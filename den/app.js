@@ -21,7 +21,7 @@ const BUCKETS=[
 ];
 const STATUSES=[{id:'open',name:'Otevřené'},{id:'wip',name:'Rozpracované'},{id:'wait',name:'Čeká'},{id:'done',name:'Hotovo'}];
 const REPEATS=[{id:'',name:'Neopakuje se',short:'Neopakuje se'},{id:'daily',name:'Denně',short:'Denně'},{id:'weekly',name:'Týdně',short:'Týdně'},{id:'monthly',name:'Měsíčně',short:'Měsíčně'},{id:'workdays',name:'Pracovní dny',short:'Pracovní dny'}];
-const APP_VERSION=13.0,APP_LABEL='13.0',APP_NAME='Kompas';
+const APP_VERSION=13.1,APP_LABEL='13.1',APP_NAME='Kompas';
 const VIEWS=['dnes','ukoly','biz','dochazka','rems','notes'];
 const BIZ_STATUSES=[{id:'idea',name:'Nápad'},{id:'validating',name:'Ověřuji'},{id:'launching',name:'Rozjíždím'},{id:'running',name:'Běží'},{id:'paused',name:'Odloženo'}];
 const BIZ_CANVAS=[
@@ -227,6 +227,19 @@ function toISOdate(v){
   if(/^\d{4}-\d{2}-\d{2}/.test(v))return String(v).slice(0,10);
   const d=new Date(v);return isNaN(d)?'':toISO(d);
 }
+function taskCreatedAt(t){
+  if(!t)return 0;
+  const n=Number(t.createdAt);
+  if(Number.isFinite(n)&&n>0)return n;
+  const id=String(t.id||'');
+  if(id.charAt(0)==='t'&&id.charAt(1)!=='h'&&id.length>=9&&/^[0-9a-z]+$/i.test(id.slice(1))){
+    const ts=parseInt(id.slice(1,-4),36);
+    if(Number.isFinite(ts)&&ts>1.5e12&&ts<2.2e12)return ts;
+  }
+  const iso=toISOdate(t.created||t.cr||'');
+  if(iso){const d=parseISO(iso);if(!isNaN(d.getTime()))return d.getTime()}
+  return 0;
+}
 function normalizeTask(raw){
   if(!raw||typeof raw!=='object')return null;
   const text=String(raw.text||raw.t||'').trim();if(!text)return null;
@@ -240,7 +253,7 @@ function normalizeTask(raw){
   const due=toISOdate(raw.due||raw.term||'');
   const rep=String(raw.repeat||raw.r||'');
   const repeat=REPEATS.some(r=>r.id&&r.id===rep)?rep:'';
-  const updatedAt=itemUpdatedAt(raw);return{id:String(raw.id||stableId('t',fpText(text))),text,cat,bucket,note:String(raw.note||raw.n||'').trim(),status,created,doneAt,prevStatus:raw.prevStatus||'open',updated:raw.updated||updatedAt||Date.now(),updatedAt:updatedAt||0,deleted:!!raw.deleted,from:from==='bot'||from==='isbot'||from==='IS BOT'?'bot':from,due,repeat};
+  const updatedAt=itemUpdatedAt(raw);const createdAt=taskCreatedAt({id:String(raw.id||''),createdAt:raw.createdAt,created});return{id:String(raw.id||stableId('t',fpText(text))),text,cat,bucket,note:String(raw.note||raw.n||'').trim(),status,created,createdAt,doneAt,prevStatus:raw.prevStatus||'open',updated:raw.updated||updatedAt||Date.now(),updatedAt:updatedAt||0,deleted:!!raw.deleted,from:from==='bot'||from==='isbot'||from==='IS BOT'?'bot':from,due,repeat};
 }
 function normalizeDay(raw){
   if(!raw||!raw.date)return null;
@@ -880,9 +893,23 @@ function openExpSheet(e,opts){
 function isBizStub(t){if(!t)return false;if(String(t.id).startsWith('biz-'))return true;const b=businesses.find(x=>isLive(x)&&x.taskIds.includes(t.id));return !!b&&fpText(b.name)===fpText(t.text)}
 function isTaskShown(t){return isLive(t)&&!isBizStub(t)}
 function matchesCat(t){return isTaskShown(t)&&(taskFilter==='all'||t.cat===taskFilter)}
+function insertTask(t){
+  if(!t)return t;
+  if(!t.createdAt)t.createdAt=taskCreatedAt(t)||Date.now();
+  tasks.unshift(t);
+  return t;
+}
 function sortTasks(arr){
   const so={wip:0,open:1,wait:2,done:3};
-  return arr.sort((a,b)=>(so[a.status]-so[b.status])||String(a.created).localeCompare(String(b.created))||a.text.localeCompare(b.text,'cs'));
+  return arr.sort((a,b)=>{
+    const ds=(so[a.status]??9)-(so[b.status]??9);
+    if(ds)return ds;
+    const ca=taskCreatedAt(a),cb=taskCreatedAt(b);
+    if(cb!==ca)return cb-ca;
+    const ia=tasks.indexOf(a),ib=tasks.indexOf(b);
+    if(ia>=0&&ib>=0&&ia!==ib)return ib-ia;
+    return String(a.text||'').localeCompare(String(b.text||''),'cs');
+  });
 }
 function visibleTasks(){
   return sortTasks(tasks.filter(t=>{
@@ -915,7 +942,7 @@ function toggleDone(t){
     const nd=nextDue(t.due||todayISO(),t.repeat);
     if(nd){
       spawned=touch(normalizeTask({id:uid('t'),text:t.text,cat:t.cat,bucket:t.bucket,note:t.note,status:'open',due:nd,repeat:t.repeat,created:todayISO()}));
-      tasks.splice(idx>=0?idx+1:tasks.length,0,spawned);
+      insertTask(spawned);
     }
   }
   persist();refreshLists();
@@ -1153,7 +1180,7 @@ $('sheetSave').onclick=()=>{
     const bucket=draft.bucket||'tomorrow';
     const text=(draft.text||'').trim();if(!text){toast('Napiš úkol');return}
     const note=draft.tag?draft.tag:'';
-    tasks.push(touch(normalizeTask({id:uid('t'),text,cat:draft.cat||'ost',bucket,status:'open',note,created:todayISO()})));
+    insertTask(touch(normalizeTask({id:uid('t'),text,cat:draft.cat||'ost',bucket,status:'open',note,created:todayISO()})));
     persist();closeSheet();renderTasks();renderDnes();renderNotes();toast('Úkol přidán');
     return;
   }
@@ -1236,7 +1263,7 @@ $('sheetSave').onclick=()=>{
     toast(moved?('Přesunuto do „'+buckBy(t.bucket).name+'“'):'Úkol uložen',{label:'Zpět',fn:()=>{Object.assign(t,prev);persist();refreshLists()}});
   }else{
     const nt=touch(normalizeTask({id:uid('t'),text,cat:draft.cat,bucket:draft.bucket,status:draft.status,note,due:draft.due,repeat:draft.repeat||'',created:todayISO()}));
-    tasks.push(nt);
+    insertTask(nt);
     if(draft.biz)setTaskBiz(nt.id,draft.biz);
     toast('Úkol přidán');
   }
@@ -1263,8 +1290,9 @@ function todayTaskList(){
   const open=tasks.filter(t=>isTaskShown(t)&&t.status!=='done');
   const due=sortDue(open.filter(isDueSoon));
   const dueIds=new Set(due.map(t=>t.id));
-  const soon=open.filter(t=>!dueIds.has(t.id)&&(t.bucket==='tomorrow'||t.status==='wip'));
-  const rest=soon.length?soon:open.filter(t=>!dueIds.has(t.id)).slice(0,8);
+  const restPool=sortTasks(open.filter(t=>!dueIds.has(t.id)));
+  const soon=restPool.filter(t=>t.bucket==='tomorrow'||t.status==='wip');
+  const rest=soon.length?soon:restPool.slice(0,8);
   const box=$('todayTasks');box.innerHTML='';
   if(!due.length&&!rest.length){box.innerHTML=emptyState('✓','Na teď máš hotovo','Nový úkol přidáš tlačítkem +',{id:'task',label:'Přidat úkol'});bindEmptyButtons(box);return}
   if(due.length)appendGroup(box,'Dnes / po termínu',due.map(t=>taskCard(t)));
@@ -1276,7 +1304,7 @@ function renderQuickBucket(){
 $('quickAdd').onclick=()=>{
   const text=$('quickTask').value.trim();
   if(!text){toast('Napiš úkol');return}
-  tasks.push(touch(normalizeTask({id:uid('t'),text,cat:'ost',bucket:quickBucket,status:'open',created:todayISO()})));
+  insertTask(touch(normalizeTask({id:uid('t'),text,cat:'ost',bucket:quickBucket,status:'open',created:todayISO()})));
   $('quickTask').value='';persist();renderDnes();renderTasks();toast('Úkol přidán');
 };
 
@@ -1888,7 +1916,7 @@ function applyInboxPayload(raw){
     t.from='bot';
     const ex=findTaskMatch(t.id,t.text);
     if(ex){if(!ex.from)ex.from='bot'}
-    else{tasks.push(t);n.tasks++}
+    else{insertTask(t);n.tasks++}
   });
   p.update.forEach(rawU=>{
     const ex=findTaskMatch(rawU.id,rawU.text||rawU.t);
@@ -2189,7 +2217,7 @@ function applyImported(b){
   b.reminders.forEach(d=>upsert(reminders,d,(a,c)=>a.id===d.id||(a.text===d.text&&a.when===d.when)));
   (b.poznamky||[]).forEach(n=>upsert(notes,n,(a,c)=>a.id===c.id||(a.text===c.text&&a.at===c.at)));
   dedupeAll();
-  tasks.sort((a,b)=>String(a.created).localeCompare(String(b.created)));
+  tasks.sort((a,b)=>taskCreatedAt(b)-taskCreatedAt(a)||String(b.id).localeCompare(String(a.id)));
   days.sort((a,b)=>a.date.localeCompare(b.date));
   expenses.sort((a,b)=>a.date.localeCompare(b.date));
   invoices.sort((a,b)=>a.date.localeCompare(b.date));
@@ -3232,7 +3260,7 @@ function renderBizDetail(b){
     const inp=$('bizNewTask');const text=(inp.value||'').trim();if(!text){inp.focus();return}
     flushBizSave();
     const t=touch(normalizeTask({id:uid('t'),text,cat:bizDefaultCat(),bucket:'weeks',status:'open',created:todayISO()}));
-    tasks.push(t);b.taskIds.push(t.id);touch(b);persist();haptic();
+    insertTask(t);b.taskIds.unshift(t.id);touch(b);persist();haptic();
     renderBizDetail(b);const ni=$('bizNewTask');if(ni)ni.focus();
     toast('Úkol přidán',{label:'Zpět',fn:()=>{t.deleted=true;touch(t);b.taskIds=b.taskIds.filter(x=>x!==t.id);touch(b);persist();refreshLists()}});
   };
@@ -3440,7 +3468,7 @@ function submitQuickAdd(){
     item=normalizeRem({id:uid('r'),text:p.text,when,done:false,created:todayISO()});touch(item);reminders.push(item);arr='rems';
     msg='Připomínka · '+quickWhenLabel({date:when.slice(0,10),time:when.slice(11,16)});
   }else{
-    item=normalizeTask({id:uid('t'),text:p.date?p.text:raw,cat,bucket:bucketForDate(p.date),status:'open',due:p.date||'',created:todayISO()});touch(item);tasks.push(item);arr='tasks';
+    item=normalizeTask({id:uid('t'),text:p.date?p.text:raw,cat,bucket:bucketForDate(p.date),status:'open',due:p.date||'',created:todayISO()});touch(item);insertTask(item);arr='tasks';
     msg='Úkol přidán'+(p.date?' · termín '+quickWhenLabel({date:p.date}):'');
   }
   persist();closeSheet();refreshLists();haptic();
