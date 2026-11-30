@@ -518,3 +518,15 @@ input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offse
 #nextInvoice button.rowline{width:100%;background:transparent;border:0;border-bottom:0.5px solid var(--line);border-radius:0;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .exp-add .secondary.minus{color:var(--danger)}
 .chip.on.chip-minus{background:var(--danger)}
+
+/* 13.2 month close + invoice export */
+.closed-banner{margin:0 0 10px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--text);font-size:14px;font-weight:500;line-height:1.35}
+.badge.closed{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+.monthbar h2 .badge{margin-left:6px;vertical-align:middle;font-weight:600}
+#monthCloseActions{margin:0 0 14px}
+.close-sum{margin:0 0 12px;font-size:15px}
+.close-sum .rowline{padding-left:0;padding-right:0}
+.day.locked{opacity:.95}
+
+.vat-row{margin:10px 0 8px}
+.vat-chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 0}
