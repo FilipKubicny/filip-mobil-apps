@@ -21,7 +21,7 @@ const BUCKETS=[
 ];
 const STATUSES=[{id:'open',name:'Otevřené'},{id:'wip',name:'Rozpracované'},{id:'wait',name:'Čeká'},{id:'done',name:'Hotovo'}];
 const REPEATS=[{id:'',name:'Neopakuje se',short:'Neopakuje se'},{id:'daily',name:'Denně',short:'Denně'},{id:'weekly',name:'Týdně',short:'Týdně'},{id:'monthly',name:'Měsíčně',short:'Měsíčně'},{id:'workdays',name:'Pracovní dny',short:'Pracovní dny'}];
-const APP_VERSION=13.2,APP_LABEL='13.2',APP_NAME='Kompas';
+const APP_VERSION=13.3,APP_LABEL='13.3',APP_NAME='Kompas';
 const VIEWS=['dnes','ukoly','biz','dochazka','rems','notes'];
 const BIZ_STATUSES=[{id:'idea',name:'Nápad'},{id:'validating',name:'Ověřuji'},{id:'launching',name:'Rozjíždím'},{id:'running',name:'Běží'},{id:'paused',name:'Odloženo'}];
 const BIZ_CANVAS=[
@@ -637,6 +637,26 @@ function invoiceRecap(lines){
 }
 function dayWhen(d){return (d&&d.spans||[]).map(([f,t])=>f+'–'+t).join(', ')}
 function dayWorkText(d){return fixWorkList(d&&d.work||[]).join('; ')}
+function dayGrossMin(d){
+  const sm=spanSum(d&&d.spans);
+  if(d&&d.nonbillable)return sm;
+  if(sm)return sm;
+  return (dayMin(d)||0)+Math.max(0,Number(d&&d.pause_min)||0);
+}
+function fmtPauseMinus(m){
+  m=Math.round(Number(m)||0);
+  if(m<=0)return '–';
+  const h=Math.floor(m/60),r=m%60;
+  return '−'+h+':'+String(r).padStart(2,'0');
+}
+function clockStrip(t){
+  t=String(t||'');
+  if(t.startsWith('0')&&t.includes(':')){t=t.replace(/^0/,'');if(t.startsWith(':'))t='0'+t}
+  return t;
+}
+function dayWhenLines(d){
+  return (d&&d.spans||[]).filter(s=>s&&s[0]&&s[1]).map(([f,t])=>esc(clockStrip(f)+'–'+clockStrip(t))).join('<br>');
+}
 function applyTodayLock(){
   const on=isDateClosed(todayISO());
   ['from1','to1','from2','to2','toggleSpan2','lunch','nonbill','work','expWhat','expCzk'].forEach(id=>{const el=$(id);if(el)el.disabled=on});
@@ -735,19 +755,19 @@ function invoiceExportHtml(data){
     if(bag.base||bag.dph||bag.rate===0||bag.rate===21) return '<tr><td class="num">'+money2(bag.base)+'</td><td class="num">'+bag.rate+'%</td><td class="num">'+money2(bag.dph)+'</td><td class="num">'+money2(bag.total)+'</td></tr>';
     return '';
   }).join('');
-  const annexRows=data.billed.map(d=>'<tr><td>'+esc(czDate(d.date))+'</td><td>'+esc(dayWorkText(d))+'</td><td class="nowrap">'+esc(dayWhen(d))+'</td><td class="num">'+esc(hoursDecShort(dayMin(d)))+'</td></tr>').join('');
+  const annexRows=data.billed.map(d=>'<tr><td class="date">'+esc(czDate(d.date))+'</td><td>'+esc(dayWorkText(d))+'</td><td class="time">'+dayWhenLines(d)+'</td><td class="num">'+esc(fmtPauseMinus(d.pause_min||0))+'</td><td class="num">'+esc(hoursDecShort(dayGrossMin(d)))+'</td><td class="num">'+esc(hoursDecShort(dayMin(d)))+'</td></tr>').join('');
   const nbRows=data.nonbill.map(d=>'<tr><td>'+esc(czDate(d.date))+'</td><td colspan="3">'+esc(dayWorkText(d)||'Bez popisu')+' <em>(nefakturuje se)</em></td></tr>').join('');
   const discRows=data.disc.map(e=>'<tr><td>'+esc(czDate(e.date))+'</td><td>'+esc(fixWorkText(e.what||''))+'</td><td class="num">-'+money2(Math.abs(Number(e.czk)||0))+'</td></tr>').join('');
   const split={};
-  data.billed.forEach(d=>{const ym=d.date.slice(0,7);split[ym]=(split[ym]||0)+dayMin(d)});
-  const splitHtml=Object.keys(split).sort().map(ym=>'<tr><td>'+esc(monthLabel(ym))+'</td><td class="num">'+hoursDec(split[ym])+' h</td></tr>').join('');
+  data.billed.forEach(d=>{const ym=d.date.slice(0,7);const bag=split[ym]||(split[ym]={net:0,pause:0,gross:0});bag.net+=dayMin(d);bag.pause+=d.pause_min||0;bag.gross+=dayGrossMin(d)});
+  const splitHtml=Object.keys(split).sort().map(ym=>'<tr><td>'+esc(monthLabel(ym))+'</td><td class="num">'+hoursDecShort(split[ym].gross)+' h</td><td class="num">'+fmtPauseMinus(split[ym].pause)+'</td><td class="num">'+hoursDecShort(split[ym].net)+' h</td></tr>').join('');
   const rebillAnnex=data.rebill.length?('<h2>Přefakturace (zaplatil ABOSEKOM)</h2><table class="annex" style="width:80%"><thead><tr><th>Datum</th><th>Položka</th><th class="num">Kč bez DPH</th><th class="num">DPH</th></tr></thead><tbody>'+data.rebill.map(e=>'<tr><td>'+esc(czDate(e.date))+'</td><td>'+esc(fixWorkText(e.what||''))+'</td><td class="num">'+money2(Math.abs(Number(e.czk)||0))+'</td><td class="num">'+expVat(e)+'%</td></tr>').join('')+'<tr><td colspan="2"><strong>Celkem</strong></td><td class="num"><strong>'+money2(data.rebillSum)+'</strong></td><td></td></tr></tbody></table>'):'';
   const discAnnex=data.disc.length?('<h2>Partnerská sleva – rozpis (na faktuře je jedna součtová řádka)</h2><table class="annex" style="width:80%"><thead><tr><th>Datum</th><th>Položka</th><th class="num">Kč bez DPH</th></tr></thead><tbody>'+discRows+'<tr><td colspan="2"><strong>Partnerská sleva celkem</strong></td><td class="num"><strong>-'+money2(data.discSum)+'</strong></td></tr></tbody></table>'):'';
   const nbAnnex=data.nonbill.length?('<h2>Nefakturuje se</h2><p class="meta">Tyto dny jsou uvedené jen pro informaci, do hodin a částky faktury se nepočítají.</p><table class="annex">'+nbRows+'</table>'):'';
   return '<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Podklad k faktuře · '+esc(data.label)+'</title><style>'+
-    '@page{size:A4;margin:10mm 12mm 12mm 12mm}'+
+    '@page{size:210mm 297mm;margin:10mm}'+
     '*{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;color:#111;font-size:10.5px;margin:0}'+
-    '.page{width:190mm;min-height:277mm;margin:0 auto;page-break-after:always;position:relative}.page:last-child{page-break-after:auto}'+
+    '.page{width:100%;max-width:100%;min-height:277mm;margin:0 auto;page-break-after:always;position:relative}.page:last-child{page-break-after:auto}'+
     'h1.title{font-size:16px;color:#153e8a;margin:0;text-align:right;font-weight:700}'+
     '.head-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:6px}'+
     '.issuer-name{font-size:16px;font-weight:700;color:#153e8a;margin:2px 0 0}.isdoc{height:18px;vertical-align:middle}'+
@@ -763,7 +783,7 @@ function invoiceExportHtml(data){
     '.dphbox{border:1px solid #222;padding:6px 8px;display:grid;grid-template-columns:110px 1fr 1.4fr;gap:8px;align-items:start}'+
     '.dphbox table{border-collapse:collapse;width:100%}.dphbox th,.dphbox td{padding:1px 4px}.dphbox th{color:#1a4ea0;font-weight:700;text-align:right}'+
     '.annex h1{font-size:16px;margin:0 0 4px}.annex .meta{color:#333;margin:0 0 12px}'+
-    'table.annex{width:100%;border-collapse:collapse;margin:0 0 16px}table.annex th{text-align:left;border-bottom:1px solid #222;padding:3px 4px}table.annex td{padding:3px 4px;vertical-align:top;border-bottom:1px solid #eee}'+
+    'table.annex{width:100%;max-width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 16px}table.annex th{text-align:left;border-bottom:1px solid #222;padding:3px 4px}table.annex td{padding:3px 4px;vertical-align:top;border-bottom:1px solid #eee;overflow-wrap:anywhere;word-wrap:break-word}table.annex td.num,table.annex th.num,table.annex td.date{white-space:nowrap;overflow-wrap:normal}table.annex td.time{white-space:nowrap}'+
     'table.annex td.num,table.annex th.num{text-align:right;white-space:nowrap}.annex h2{font-size:13px;margin:16px 0 6px}.annex .foot{margin-top:18px;color:#555}'+
     '@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}'+
     '</style></head><body>'+
@@ -806,9 +826,9 @@ function invoiceExportHtml(data){
     '</section>'+
     '<section class="page annex"><h1>Soupis provedených prací</h1>'+
     '<p class="meta">SAPEKOR s.r.o. · období '+esc(data.label)+'<br>Sazba '+data.rate+' Kč/h · čisté hodiny po odečtení pauz · částky bez DPH</p>'+
-    '<table class="annex"><thead><tr><th>Datum</th><th>Popis prací</th><th>Čas</th><th class="num">Hod.</th></tr></thead><tbody>'+
-    annexRows+'<tr><td colspan="3"><strong>Celkem odpracováno</strong></td><td class="num"><strong>'+hoursDec(data.billMin)+'</strong></td></tr></tbody></table>'+
-    '<h2>Souhrn hodin</h2><table class="annex" style="width:60%">'+splitHtml+'<tr><td><strong>Celkem</strong></td><td class="num"><strong>'+hoursDec(data.billMin)+' h</strong></td></tr></table>'+
+    '<table class="annex"><thead><tr><th>Datum</th><th>Popis prací</th><th>Čas (hrubý)</th><th class="num">Pauza</th><th class="num">Hrubé</th><th class="num">Čisté</th></tr></thead><tbody>'+
+    annexRows+'<tr><td colspan="3"><strong>Celkem'+(data.pauseMin?' ('+((data.billed||[]).filter(d=>(d.pause_min||0)>0).length)+' × 30 min pauza)':'')+'</strong></td><td class="num"><strong>'+fmtPauseMinus(data.pauseMin||0)+'</strong></td><td class="num"><strong>'+hoursDecShort((data.billMin||0)+(data.pauseMin||0))+'</strong></td><td class="num"><strong>'+hoursDecShort(data.billMin)+'</strong></td></tr></tbody></table>'+
+    '<h2>Souhrn hodin</h2><table class="annex" style="width:80%"><thead><tr><th>Období</th><th class="num">Hrubé</th><th class="num">Pauza</th><th class="num">Čisté</th></tr></thead><tbody>'+splitHtml+'<tr><td><strong>Celkem</strong></td><td class="num"><strong>'+hoursDecShort((data.billMin||0)+(data.pauseMin||0))+' h</strong></td><td class="num"><strong>'+fmtPauseMinus(data.pauseMin||0)+'</strong></td><td class="num"><strong>'+hoursDecShort(data.billMin)+' h</strong></td></tr></tbody></table>'+
     rebillAnnex+discAnnex+nbAnnex+
     '<p class="foot">Příloha k návrhu faktury za období '+esc(data.label)+'.</p>'+
     '</section></body></html>';
@@ -877,17 +897,50 @@ function openInvoiceExportSheet(){
   if($('sheetSave')){$('sheetSave').hidden=false;$('sheetSave').textContent='Hotovo'}
   $('sheetBody').innerHTML='<p class="muted">Návrh faktury za <b>'+esc(data.label)+'</b>'+(data.closed?' (uzavřené období)':'')+' v rozložení Pohody. Služby '+esc(hoursDec(data.billMin))+' h × '+data.rate+' Kč, přefakturace a jedna řádka Partnerská sleva. Jednotlivé slevy zůstanou v příloze. Popisy práce se před exportem opraví.</p>'+
     monthCloseSummaryHtml(data)+vatChipsHtml(data)+
-    '<div class="actions"><button type="button" class="secondary" id="invExpPdf">Tisk / PDF</button><button type="button" class="secondary" id="invExpCsv">Stáhnout CSV</button></div>';
+    '<div class="actions"><button type="button" class="secondary" id="invExpPdf">Tisk faktury / PDF</button><button type="button" class="secondary" id="invExpVykaz">Výkaz práce / PDF</button><button type="button" class="secondary" id="invExpCsv">Stáhnout CSV</button></div>';
   $('overlay').hidden=false;document.body.classList.add('locked');
   if($('invExpPdf'))$('invExpPdf').onclick=()=>openInvoicePrint(exportInvoiceData());
+  if($('invExpVykaz'))$('invExpVykaz').onclick=()=>openVykazPrint(exportInvoiceData());
   if($('invExpCsv'))$('invExpCsv').onclick=()=>shareInvoiceCsv(exportInvoiceData());
   bindVatChips(data);
+}
+function vykazExportHtml(data){
+  data=data||exportInvoiceData();
+  const pauseN=(data.billed||[]).filter(d=>(d.pause_min||0)>0).length;
+  const gross=(data.billMin||0)+(data.pauseMin||0);
+  const rows=(data.billed||[]).map(d=>'<tr><td class="date">'+esc(czDate(d.date))+'</td><td class="desc">'+esc(dayWorkText(d))+'</td><td class="time">'+dayWhenLines(d)+'</td><td class="num">'+esc(fmtPauseMinus(d.pause_min||0))+'</td><td class="num">'+esc(hoursDecShort(dayGrossMin(d)))+'</td><td class="num">'+esc(hoursDecShort(dayMin(d)))+'</td></tr>').join('');
+  const split={};
+  (data.billed||[]).forEach(d=>{const ym=d.date.slice(0,7);const bag=split[ym]||(split[ym]={net:0,pause:0,gross:0});bag.net+=dayMin(d);bag.pause+=d.pause_min||0;bag.gross+=dayGrossMin(d)});
+  const splitHtml=Object.keys(split).sort().map(ym=>'<tr><td>'+esc(monthLabel(ym))+'</td><td class="num">'+hoursDecShort(split[ym].gross)+' h</td><td class="num">'+fmtPauseMinus(split[ym].pause)+'</td><td class="num">'+hoursDecShort(split[ym].net)+' h</td></tr>').join('');
+  const rebill=(data.rebill||[]).map(e=>'<tr><td class="date">'+esc(czDate(e.date))+'</td><td class="desc">'+esc(fixWorkText(e.what||''))+'</td><td class="num">'+money2(Math.abs(Number(e.czk)||0))+' Kč</td></tr>').join('');
+  const disc=(data.disc||[]).map(e=>'<tr><td class="date">'+esc(czDate(e.date))+'</td><td class="desc">'+esc(fixWorkText(e.what||''))+'</td><td class="num">−'+money2(Math.abs(Number(e.czk)||0))+' Kč</td></tr>').join('');
+  const nb=(data.nonbill||[]).map(d=>'<tr><td class="date">'+esc(czDate(d.date))+'</td><td class="desc">'+esc(dayWorkText(d)||'Bez popisu')+'</td><td class="time">'+dayWhenLines(d)+'</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>').join('');
+  const css='@page{size:210mm 297mm;margin:10mm}*{box-sizing:border-box}html,body{margin:0;padding:0;width:auto;max-width:100%;background:#fff;color:#111;font-family:Arial,Helvetica,sans-serif;font-size:8.5pt;line-height:1.3}h1{font-size:16pt;margin:0 0 2px}h2{font-size:11pt;margin:10px 0 4px;page-break-after:avoid}.sub{color:#444;font-size:9pt;margin:0 0 10px}table{width:100%;max-width:100%;table-layout:fixed;border-collapse:collapse}thead{display:table-header-group}thead th{background:#111;color:#fff;font-weight:700;text-align:left;padding:4px 5px;border:0.4pt solid #111;font-size:8pt}th.num,td.num{text-align:right;white-space:nowrap}td{padding:2.5px 4px;vertical-align:top;border:0.4pt solid #ccc;overflow-wrap:anywhere;word-wrap:break-word}td.date,td.num,td.time{overflow-wrap:normal;word-break:normal}td.time{white-space:nowrap}tr.total td{background:#ededed;font-weight:700}.note{color:#444;margin:4px 0 6px;font-size:8pt}.foot{margin-top:12px;color:#555;font-size:8pt}@media print{html,body{width:auto;max-width:100%;margin:0}body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}';
+  return '<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Výkaz práce · '+esc(data.label)+'</title><style>'+css+'</style></head><body>'+
+    '<h1>Výkaz práce</h1><p class="sub"><b>SAPEKOR s.r.o.</b> · období '+esc(data.label)+'<br>ABOSEKOM s.r.o. · Filip Kubičný · sazba '+data.rate+' Kč/h · čisté hodiny po odečtení pauzy</p>'+
+    '<table><colgroup><col style="width:11%"><col style="width:45%"><col style="width:16%"><col style="width:10%"><col style="width:9%"><col style="width:9%"></colgroup>'+
+    '<thead><tr><th>Datum</th><th>Popis prací</th><th>Čas (hrubý)</th><th class="num">Pauza</th><th class="num">Hrubé</th><th class="num">Čisté</th></tr></thead><tbody>'+rows+
+    '<tr class="total"><td colspan="3">Celkem'+(pauseN?' ('+pauseN+' × 30 min pauza)':'')+'</td><td class="num">'+esc(fmtPauseMinus(data.pauseMin||0))+'</td><td class="num">'+esc(hoursDecShort(gross))+'</td><td class="num">'+esc(hoursDecShort(data.billMin))+'</td></tr></tbody></table>'+
+    '<h2>Souhrn hodin</h2><table style="max-width:140mm"><thead><tr><th>Období</th><th class="num">Hrubé</th><th class="num">Pauza</th><th class="num">Čisté</th></tr></thead><tbody>'+splitHtml+
+    '<tr class="total"><td>Celkem</td><td class="num">'+hoursDecShort(gross)+' h</td><td class="num">'+fmtPauseMinus(data.pauseMin||0)+'</td><td class="num">'+hoursDecShort(data.billMin)+' h</td></tr>'+
+    '<tr class="total"><td>Práce bez DPH ('+hoursDec(data.billMin)+' h × '+data.rate+' Kč)</td><td class="num" colspan="3">'+money2(data.workCzk)+' Kč</td></tr></tbody></table>'+
+    (rebill?('<h2>Přefakturace (zaplatil ABOSEKOM)</h2><table><colgroup><col style="width:14%"><col style="width:66%"><col style="width:20%"></colgroup><thead><tr><th>Datum</th><th>Položka</th><th class="num">Kč bez DPH</th></tr></thead><tbody>'+rebill+'<tr class="total"><td colspan="2">Celkem</td><td class="num">'+money2(data.rebillSum)+' Kč</td></tr></tbody></table>'):'')+
+    (disc?('<h2>Partnerská sleva – rozpis</h2><p class="note">Na faktuře je jedna součtová řádka Partnerská sleva. Tady je rozpis jednotlivých položek.</p><table><colgroup><col style="width:14%"><col style="width:66%"><col style="width:20%"></colgroup><thead><tr><th>Datum</th><th>Položka</th><th class="num">Kč bez DPH</th></tr></thead><tbody>'+disc+'<tr class="total"><td colspan="2">Partnerská sleva celkem</td><td class="num">−'+money2(data.discSum)+' Kč</td></tr></tbody></table>'):'')+
+    (nb?('<h2>Nefakturuje se</h2><p class="note">Tyto dny jsou uvedené jen pro informaci, do hodin a částky se nepočítají.</p><table><colgroup><col style="width:11%"><col style="width:45%"><col style="width:16%"><col style="width:10%"><col style="width:9%"><col style="width:9%"></colgroup><thead><tr><th>Datum</th><th>Popis</th><th>Čas</th><th class="num">Pauza</th><th class="num">Hrubé</th><th class="num">Čisté</th></tr></thead><tbody>'+nb+'</tbody></table>'):'')+
+    '<p class="foot">Výkaz k návrhu faktury za období '+esc(data.label)+'. Vystavil Filip Kubičný, ABOSEKOM s.r.o.</p></body></html>';
 }
 function openInvoicePrint(data){
   data=data||exportInvoiceData();
   const w=window.open('','_blank');
   if(!w){toast('Prohlížeč zablokoval okno. Povol vyskakovací okna a zkus znovu.');return}
   w.document.write(invoiceExportHtml(data));w.document.close();
+  setTimeout(()=>{try{if(!window.__denNoPrint){w.focus();w.print()}}catch(e){}},300);
+}
+function openVykazPrint(data){
+  data=data||exportInvoiceData();
+  const w=window.open('','_blank');
+  if(!w){toast('Prohlížeč zablokoval okno. Povol vyskakovací okna a zkus znovu.');return}
+  w.document.write(vykazExportHtml(data));w.document.close();
   setTimeout(()=>{try{if(!window.__denNoPrint){w.focus();w.print()}}catch(e){}},300);
 }
 async function shareInvoiceCsv(data){
@@ -4346,20 +4399,23 @@ function timesheetRows(p){
   return {p,list,exp,rebill,disc,rebillSum,discSum,billMin,pauseMin,expSum:eSum,workCzk,total:workCzk+eSum,rate:settings.rate};
 }
 function timesheetHtml(ts){
+  const billed=(ts.list||[]).filter(d=>!d.nonbillable);
+  const gross=billed.reduce((a,d)=>a+dayGrossMin(d),0);
   const rows=ts.list.map(d=>{
-    const when=(d.spans&&d.spans.length)?d.spans.map(([f,t])=>f+'–'+t).join(', '):'';
-    const work=(d.work||[]).join('; ');
-    const pause=dayPauseCol(d);
-    return '<tr><td>'+esc(czDate(d.date))+'</td><td>'+esc(when)+'</td><td class="num">'+esc(pause)+'</td><td class="num">'+esc(d.nonbillable?'0 (nefakt.)':fmt(dayMin(d)))+'</td><td>'+esc(work||d.notes||'')+'</td></tr>';
+    const work=dayWorkText(d)||d.notes||'';
+    const net=d.nonbillable?'–':hoursDecShort(dayMin(d));
+    const gr=d.nonbillable?'–':hoursDecShort(dayGrossMin(d));
+    const pause=d.nonbillable?'–':fmtPauseMinus(d.pause_min||0);
+    return '<tr><td class="date">'+esc(czDate(d.date))+'</td><td class="desc">'+esc(work)+'</td><td class="time">'+dayWhenLines(d)+'</td><td class="num">'+esc(pause)+'</td><td class="num">'+esc(gr)+'</td><td class="num">'+esc(net)+'</td></tr>';
   }).join('');
   const exprows=(ts.rebill||[]).map(e=>'<tr><td>'+esc(czDate(e.date))+'</td><td colspan="2">'+esc(e.what)+'</td><td class="num">'+esc(czk(e.czk))+'</td></tr>').join('');
   const discrows=(ts.disc||[]).map(e=>'<tr class="neg"><td>'+esc(czDate(e.date))+'</td><td colspan="2">'+esc(e.what)+'</td><td class="num">−'+esc(czk(Math.abs(e.czk)))+'</td></tr>').join('');
   return '<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Výkaz SAPEKOR '+esc(czPeriod(ts.p.start,ts.p.end))+'</title>'+
-    '<style>body{font-family:system-ui,sans-serif;color:#111;margin:24px;font-size:13px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:18px 0 8px}.meta{color:#444;margin:0 0 16px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:5px 7px;text-align:left;vertical-align:top}th{background:#f3f3f3}td.num,th.num{text-align:right;white-space:nowrap}.tot{font-weight:700}.neg td{color:#b00020}.sub td{font-weight:600;background:#fafafa}@media print{body{margin:12mm}}</style></head><body>'+
+    '<style>@page{size:210mm 297mm;margin:10mm}*{box-sizing:border-box}html,body{margin:0;padding:0;width:auto;max-width:100%;font-family:Arial,Helvetica,sans-serif;color:#111;font-size:8.5pt;line-height:1.3}h1{font-size:16pt;margin:0 0 4px}h2{font-size:11pt;margin:12px 0 6px}.meta{color:#444;margin:0 0 12px}table{border-collapse:collapse;width:100%;max-width:100%;table-layout:fixed}th,td{border:1px solid #ccc;padding:3px 5px;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word}th{background:#111;color:#fff}td.num,th.num,td.date{text-align:right;white-space:nowrap;overflow-wrap:normal}td.date{text-align:left}td.time{white-space:nowrap;overflow-wrap:normal}.tot{font-weight:700}.neg td{color:#b00020}.sub td,.total td{font-weight:600;background:#ededed}@media print{html,body{width:auto;max-width:100%;margin:0}}</style></head><body>'+
     '<h1>SAPEKOR · výkaz práce</h1>'+
-    '<p class="meta">Období '+esc(czPeriod(ts.p.start,ts.p.end))+'<br>Sazba '+ts.rate+' Kč/h · částky bez DPH<br>Odpracováno '+esc(fmt(ts.billMin))+' · Pauzy celkem: '+esc(fmt(ts.pauseMin||0))+' · Celkem '+esc(czk(ts.total))+'</p>'+
-    '<h2>Odpracované dny</h2><table><thead><tr><th>Den</th><th>Čas</th><th class="num">Pauza</th><th class="num">Hodiny</th><th>Popis</th></tr></thead><tbody>'+
-    (rows||'<tr><td colspan="5">Žádný zápis v období</td></tr>')+'</tbody></table>'+
+    '<p class="meta">Období '+esc(czPeriod(ts.p.start,ts.p.end))+'<br>Sazba '+ts.rate+' Kč/h · částky bez DPH<br>Hrubé '+esc(hoursDecShort(gross))+' h · Pauzy '+esc(fmtPauseMinus(ts.pauseMin||0))+' · Čisté '+esc(hoursDecShort(ts.billMin))+' h · Celkem '+esc(czk(ts.total))+'</p>'+
+    '<h2>Odpracované dny</h2><table><thead><tr><th>Datum</th><th>Popis prací</th><th>Čas (hrubý)</th><th class="num">Pauza</th><th class="num">Hrubé</th><th class="num">Čisté</th></tr></thead><tbody>'+
+    (rows||'<tr><td colspan="6">Žádný zápis v období</td></tr>')+'<tr class="total"><td colspan="3">Celkem</td><td class="num">'+esc(fmtPauseMinus(ts.pauseMin||0))+'</td><td class="num">'+esc(hoursDecShort(gross))+'</td><td class="num">'+esc(hoursDecShort(ts.billMin))+'</td></tr></tbody></table>'+
     '<h2>Přefakturace (zaplatil ABOSEKOM)</h2><table><thead><tr><th>Den</th><th colspan="2">Položka</th><th class="num">Částka</th></tr></thead><tbody>'+
     (exprows||'<tr><td colspan="4">Žádné položky k přefakturaci</td></tr>')+
     (exprows?'<tr class="sub"><td colspan="3">Přefakturace celkem</td><td class="num">'+esc(czk(ts.rebillSum||0))+'</td></tr>':'')+'</tbody></table>'+
