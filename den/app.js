@@ -21,7 +21,7 @@ const BUCKETS=[
 ];
 const STATUSES=[{id:'open',name:'Otevřené'},{id:'wip',name:'Rozpracované'},{id:'wait',name:'Čeká'},{id:'done',name:'Hotovo'}];
 const REPEATS=[{id:'',name:'Neopakuje se',short:'Neopakuje se'},{id:'daily',name:'Denně',short:'Denně'},{id:'weekly',name:'Týdně',short:'Týdně'},{id:'monthly',name:'Měsíčně',short:'Měsíčně'},{id:'workdays',name:'Pracovní dny',short:'Pracovní dny'}];
-const APP_VERSION=13.3,APP_LABEL='13.3',APP_NAME='Kompas';
+const APP_VERSION=13.4,APP_LABEL='13.4',APP_NAME='Kompas';
 const VIEWS=['dnes','ukoly','biz','dochazka','rems','notes'];
 const BIZ_STATUSES=[{id:'idea',name:'Nápad'},{id:'validating',name:'Ověřuji'},{id:'launching',name:'Rozjíždím'},{id:'running',name:'Běží'},{id:'paused',name:'Odloženo'}];
 const BIZ_CANVAS=[
@@ -1402,14 +1402,13 @@ function insertTask(t){
   return t;
 }
 function sortTasks(arr){
-  const so={wip:0,open:1,wait:2,done:3};
   return arr.sort((a,b)=>{
-    const ds=(so[a.status]??9)-(so[b.status]??9);
-    if(ds)return ds;
     const ca=taskCreatedAt(a),cb=taskCreatedAt(b);
     if(cb!==ca)return cb-ca;
     const ia=tasks.indexOf(a),ib=tasks.indexOf(b);
-    if(ia>=0&&ib>=0&&ia!==ib)return ib-ia;
+    if(ia>=0&&ib>=0&&ia!==ib)return ia-ib;
+    const idc=String(b.id||'').localeCompare(String(a.id||''));
+    if(idc)return idc;
     return String(a.text||'').localeCompare(String(b.text||''),'cs');
   });
 }
@@ -1516,20 +1515,9 @@ function renderTasks(){
     return;
   }
   empty.hidden=true;
-  const dueNow=sortDue(tasks.filter(t=>isLive(t)&&matchesCat(t)&&isDueSoon(t)));
-  const dueIds=new Set(dueNow.map(t=>t.id));
-  if(dueNow.length&&(taskTab==='all'||taskTab!=='done')){
-    const show=taskTab==='all'?dueNow:dueNow.filter(t=>t.bucket===taskTab);
-    if(show.length)appendGroup(list,'Dnes / po termínu',show.map(t=>taskCard(t)),{id:'dueSection'});
-  }
+  const items=visibleTasks();
+  if(items.length)appendGroup(list,'',items.map(t=>taskCard(t)));
   if(taskTab==='all'){
-    let shown=dueNow.length;
-    BUCKETS.forEach(b=>{
-      const group=sortTasks(tasks.filter(t=>isLive(t)&&matchesCat(t)&&t.status!=='done'&&t.bucket===b.id&&!dueIds.has(t.id)));
-      if(!group.length)return;
-      appendGroup(list,b.name,group.map(t=>taskCard(t)));
-      shown+=group.length;
-    });
     const done=sortTasks(tasks.filter(t=>isLive(t)&&matchesCat(t)&&t.status==='done'));
     if(done.length){
       const wrap=document.createElement('div');wrap.className='done-sec';
@@ -1540,20 +1528,12 @@ function renderTasks(){
       done.forEach(t=>box.appendChild(taskCard(t)));
       btn.onclick=()=>{taskDoneOpen=!taskDoneOpen;btn.setAttribute('aria-expanded',taskDoneOpen?'true':'false');box.hidden=!taskDoneOpen};
       wrap.appendChild(btn);wrap.appendChild(box);list.appendChild(wrap);
-      shown+=done.length;
     }
-    if(!shown){empty.hidden=false;empty.textContent='V tomhle filtru zatím nic není.';}
-    renderTaskTable();
-    return;
   }
-  const items=visibleTasks().filter(t=>taskTab==='done'||!isDueSoon(t));
   if(!items.length&&!list.children.length){
     empty.hidden=false;
-    empty.textContent=taskTab==='done'?'Zatím žádné hotové úkoly v tomto filtru.':'V tomhle období zatím nic není.';
-    renderTaskTable();
-    return;
+    empty.textContent=taskTab==='done'?'Zatím žádné hotové úkoly v tomto filtru.':(taskTab==='all'?'V tomhle filtru zatím nic není.':'V tomhle období zatím nic není.');
   }
-  appendGroup(list,'',items.map(t=>taskCard(t)));
   renderTaskTable();
 }
 
